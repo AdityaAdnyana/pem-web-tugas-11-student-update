@@ -1,4 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { useAuth } from './context/AuthContext';
+import { api } from './lib/api';
 
 interface Student {
   id: string;
@@ -12,18 +14,11 @@ interface StudentStats {
   byMajor: { major: string; count: number }[];
 }
 
-const API_URL = 'http://localhost:3001';
-
-async function getErrorMessage(res: Response, fallback: string): Promise<string> {
-  try {
-    const body = (await res.json()) as { message?: string | string[] };
-    if (Array.isArray(body.message)) return body.message.join(', ');
-    if (typeof body.message === 'string') return body.message;
-  } catch {}
-  return `${fallback} (HTTP ${res.status})`;
-}
-
 function App() {
+  const { user, logout } = useAuth();
+  const isAdmin = user?.role === 'admin';
+  const [showAdmin, setShowAdmin] = useState(false);
+
   const [students, setStudents] = useState<Student[]>([]);
   const [stats, setStats] = useState<StudentStats | null>(null);
   const [loading, setLoading] = useState(true);
@@ -45,26 +40,12 @@ function App() {
         ? `?major=${encodeURIComponent(filter.trim())}`
         : '';
 
-      const [studentsRes, statsRes] = await Promise.all([
-        fetch(`${API_URL}/students${query}`),
-        fetch(`${API_URL}/students/stats`),
-      ]);
-
-      if (!studentsRes.ok) {
-        throw new Error(
-          await getErrorMessage(studentsRes, 'Gagal memuat data mahasiswa'),
-        );
-      }
-      if (!statsRes.ok) {
-        throw new Error(
-          await getErrorMessage(statsRes, 'Gagal memuat statistik'),
-        );
-      }
-
-      const [studentsData, statsData] = (await Promise.all([
-        studentsRes.json(),
-        statsRes.json(),
-      ])) as [Student[], StudentStats];
+      const { data: studentsData } = await api.get<Student[]>(
+        `/students${query}`,
+      );
+      const statsData = isAdmin
+        ? (await api.get<StudentStats>('/students/stats')).data
+        : null;
 
       setStudents(studentsData);
       setStats(statsData);
@@ -82,26 +63,10 @@ function App() {
 
     async function loadInitial() {
       try {
-        const [studentsRes, statsRes] = await Promise.all([
-          fetch(`${API_URL}/students`),
-          fetch(`${API_URL}/students/stats`),
-        ]);
-
-        if (!studentsRes.ok) {
-          throw new Error(
-            await getErrorMessage(studentsRes, 'Gagal memuat data mahasiswa'),
-          );
-        }
-        if (!statsRes.ok) {
-          throw new Error(
-            await getErrorMessage(statsRes, 'Gagal memuat statistik'),
-          );
-        }
-
-        const [studentsData, statsData] = (await Promise.all([
-          studentsRes.json(),
-          statsRes.json(),
-        ])) as [Student[], StudentStats];
+        const { data: studentsData } = await api.get<Student[]>('/students');
+        const statsData = isAdmin
+          ? (await api.get<StudentStats>('/students/stats')).data
+          : null;
 
         if (!cancelled) {
           setStudents(studentsData);
@@ -125,7 +90,7 @@ function App() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [isAdmin]);
 
   async function handleCreate(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -133,17 +98,7 @@ function App() {
       setSubmitting(true);
       setError(null);
 
-      const res = await fetch(`${API_URL}/students`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, email, major }),
-      });
-
-      if (!res.ok) {
-        throw new Error(
-          await getErrorMessage(res, 'Gagal menambahkan mahasiswa'),
-        );
-      }
+      await api.post('/students', { name, email, major });
 
       setName('');
       setEmail('');
@@ -174,14 +129,7 @@ function App() {
   async function handleDelete(id: string) {
     try {
       setError(null);
-      const res = await fetch(`${API_URL}/students/${id}`, {
-        method: 'DELETE',
-      });
-      if (!res.ok) {
-        throw new Error(
-          await getErrorMessage(res, 'Gagal menghapus mahasiswa'),
-        );
-      }
+      await api.delete(`/students/${id}`);
       await refreshData(activeFilter);
     } catch (err) {
       setError(
@@ -192,9 +140,21 @@ function App() {
 
   return (
     <main style={{ maxWidth: 640, margin: '1.5rem auto', padding: '0 1rem' }}>
+      <nav style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '1rem' }}>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button type="button" onClick={() => setShowAdmin(false)}>Mahasiswa</button>
+          {isAdmin && (
+            <button type="button" onClick={() => setShowAdmin(true)}>Menu Admin</button>
+          )}
+        </div>
+        <div>
+          {user?.email} ({user?.role}){' '}
+          <button type="button" onClick={() => void logout()}>Logout</button>
+        </div>
+      </nav>
       <h1>Daftar Mahasiswa</h1>
 
-      {stats && (
+      {isAdmin && showAdmin && stats && (
         <p>
           Total: <strong>{stats.total}</strong> mahasiswa
           {stats.byMajor.length > 0 &&
